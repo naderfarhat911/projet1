@@ -1,0 +1,63 @@
+# Oumayma Schumacher 🏎️ – vidéo humoristique en dialecte tunisien
+
+Transforme la vidéo `1000020128.mp4` en un sketch où Oumayma parle en tunisien. Le pipeline :
+voix tunisienne → ajustement de la durée → synchronisation labiale → zoom comique → bruitages → sous-titres arabes.
+
+## Démarrage rapide
+
+```bash
+sudo apt-get install -y ffmpeg fonts-noto-core
+pip install -r requirements.txt
+cp .env.example .env          # puis remplir ELEVENLABS_API_KEY et ELEVENLABS_VOICE_ID
+python generate_video.py --input 1000020128.mp4
+```
+
+Fichiers produits dans `output/` :
+
+| Fichier | Contenu |
+|---|---|
+| `voice_tunisian.wav` | voix seule, avec les pauses |
+| `subtitles.srt` | sous-titres arabes (marques RTL incluses) |
+| `oumayma_schumacher_final.mp4` | H.264 + AAC, proportions d'origine, sous-titres incrustés |
+| `report.json` | vérification : durées, décalage audio/vidéo, moteur de lip-sync utilisé |
+
+## Options
+
+| Option | Effet |
+|---|---|
+| `--tts auto\|elevenlabs\|edge` | moteur de voix (`auto` = ElevenLabs, puis Edge TTS `ar-TN-ReemNeural`) |
+| `--voice-file ma_voix.wav` | utilise **votre propre enregistrement** à la place de la synthèse vocale (souvent le plus authentique) |
+| `--lipsync auto\|musetalk\|latentsync\|wav2lip\|none` | `auto` essaie MuseTalk, puis LatentSync, puis Wav2Lip (si autorisé) |
+| `--short` | dialogue raccourci, si le clip d'origine est court |
+| `--keep-work` | conserve les fichiers intermédiaires |
+
+## Choix techniques
+
+- **Voix** : ElevenLabs v3 avec des balises d'émotion par réplique (`[excited]`, `[nervous laugh]`,
+  `[sarcastic] [mocking a deep male voice]`, `[exasperated] [sighs]`). Chaque réplique est générée
+  séparément, ce qui donne des horaires exacts pour les sous-titres, les bruitages et le zoom.
+  Pour un vrai accent tunisien, choisissez dans la Voice Library une voix féminine tunisienne ou maghrébine
+  (`ELEVENLABS_VOICE_ID`). La voix gratuite Edge `ar-TN-ReemNeural` a un accent tunisien mais une
+  diction plus proche de l'arabe standard, sans jeu d'acteur.
+- **Durée** : si la vidéo est plus longue que la voix, elle est coupée. Si elle est plus courte, elle est
+  ralentie au plus de 15 %, puis jouée en boucle aller-retour (plus discret qu'un saut). Dans ce cas,
+  préférez `--short`.
+- **Lip-sync** : MuseTalk 1.5 (rendu fidèle, conserve la résolution) > LatentSync (Apache-2.0, ~18 Go de VRAM)
+  > Wav2Lip (licence non commerciale, désactivé par défaut). **Il faut un GPU NVIDIA** : sur CPU,
+  c'est des heures de calcul, ou pas supporté du tout. Sans moteur disponible, la vidéo est produite
+  sans lip-sync, et le script l'indique clairement.
+- **Analyse** : `ffprobe` (taille, fps, rotation) et OpenCV (visage et zone de la bouche sur
+  40 images). Le centre du visage sert de point de visée pour le zoom café.
+- **Montage** : zoom progressif à 118 % sur « تحبّوني نهبط نجيبلِكم قهوة؟ », maintenu jusqu'à la chute.
+  Les bruitages sont synthétisés (aucun fichier externe) : moteur de course sur « أميمة شوماخر »,
+  battement de cœur et nappe de suspense pendant le stress, sifflet et « boing » après le café, petite
+  note descendante à la fin. Ils sont compressés automatiquement sous la voix (sidechain) et ne la
+  couvrent jamais.
+- **Sous-titres** : libass + fribidi + harfbuzz avec la police Noto Kufi Arabic, pour une forme et
+  un sens de lecture droite-gauche corrects.
+
+## Vérification
+
+À la fin, le script contrôle le codec (H.264/AAC), l'égalité des durées audio et vidéo (écart < 0,15 s),
+le décalage de départ (< 50 ms) et les proportions. Le résultat est dans `output/report.json`.
+Pour juger la qualité du lip-sync, il faut regarder la vidéo : aucune mesure automatique ne la remplace.

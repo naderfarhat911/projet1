@@ -1,0 +1,15 @@
+# Core pipeline (CPU is enough without lip-sync)
+numpy>=1.26
+opencv-python-headless>=4.9,<5   # OpenCV 5 removed the Haar face detectors
+requests>=2.31
+python-dotenv>=1.0
+edge-tts>=7.0                    # free Tunisian voice fallback (ar-TN-ReemNeural)
+
+# System requirements (not pip): ffmpeg >= 6 with libass, libfribidi, libharfbuzz
+#   + an Arabic font, e.g.  apt-get install ffmpeg fonts-noto-core
+
+# Lip-sync (optional, NVIDIA GPU strongly recommended) - install each in its own
+# environment following its repository, then point generate_video.py at it via .env:
+#   MuseTalk   https://github.com/TMElyralab/MuseTalk      (MUSETALK_DIR)
+#   LatentSync https://github.com/bytedance/LatentSync     (LATENTSYNC_DIR)
+#   Wav2Lip    https://github.com/Rudrabha/Wav2Lip         (WAV2LIP_DIR, non-commercial licence)
