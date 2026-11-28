@@ -74,7 +74,10 @@ python generate_video.py --input input/1000020128.mp4 --broll input/photo_voitur
 python generate_video.py --input input/1000020128.mp4 --broll input/photo_voiture.jpg --tts edge --lipsync none --short --outdir output/version_courte
 ```
 
-- Voix : Edge TTS `ar-TN-ReemNeural` (gratuite ; pas de clé ElevenLabs disponible).
+- Voix : XTTS-v2 (Hugging Face, gratuit, CPU) qui clone la voix féminine présente dans la piste audio de la vidéo
+  d'origine ; 3 prises par réplique, la plus fidèle au texte est choisie par Whisper ; silences raccourcis et débit
+  ramené à ~10 caractères/s. « شوماخر » est prononcé via l'orthographe « شوماكر » (sous-titres inchangés).
+  Licence Coqui CPML : usage non commercial. Lancer avec `XTTS_PYTHON=<venv>/bin/python ... --tts xtts`.
 - Lip-sync : non nécessaire, Oumayma est filmée de dos (bouche jamais visible) ; une voix off est naturelle.
 - La bulle « كيفاش باش نعدي الإمتحان؟ » de la vidéo d'origine est effacée automatiquement (inpainting OpenCV).
 - Le clip ne dure que 10 s : il est légèrement ralenti (×0,9) et entrecoupé de plans de la photo
