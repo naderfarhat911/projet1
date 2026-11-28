@@ -45,8 +45,8 @@ ROOT = Path(__file__).resolve().parent
 # "pause" is the silence inserted AFTER the line (seconds).
 # --------------------------------------------------------------------------------------
 DIALOGUE = [
-    dict(id="intro", text="عسلامة، معاكم أميمة شوماخر!",
-         tags="[excited] [confident]", edge=("+8%", "+6Hz"), pause=0.45, mood="intro"),
+    dict(id="intro", text="عسلامة، معاكم أميمة شوماخر!", say="عسلامة، معاكم أميمة شوماكر!",
+         tags="[excited] [confident]", edge=("+8%", "+6Hz"), speed=1.05, pause=0.45, mood="intro"),
     dict(id="permis", text="مازاللي جمعة باش نعدّي البيرمي.",
          tags="[cheerful]", edge=("+5%", "+4Hz"), pause=0.40, mood="happy"),
     dict(id="stress1", text="حاصيلو، ما نحكيلكمش كيفاش مسترسية!",
@@ -54,9 +54,9 @@ DIALOGUE = [
     dict(id="stress2", text="زعمة نجم نعدّي مريقلة؟ زعمة اليوم نسلكها؟",
          tags="[anxious] [hesitant]", edge=("+0%", "+0Hz"), pause=0.50, mood="stress"),
     dict(id="moniteur", text="يلزمني ما نغلطش، خاطر كان نغلط، توّا سيي مصطفى يقولّي:",
-         tags="[stressed] [fast]", edge=("+10%", "-2Hz"), pause=0.60, mood="stress"),
+         tags="[stressed] [fast]", edge=("+10%", "-2Hz"), speed=1.12, pause=0.60, mood="stress"),
     dict(id="imitation", text="صباح و الرباح يا أميمة! شنوة؟ مازلنا راقدين اليوم؟ تعبانين؟ تحبّوني نهبط نجيبلِكم قهوة؟",
-         tags="[sarcastic] [mocking a deep male voice] [slowly]", edge=("-6%", "-28Hz"), pause=0.70,
+         tags="[sarcastic] [mocking a deep male voice] [slowly]", edge=("-6%", "-28Hz"), speed=0.92, pitch=-4, pause=0.70,
          mood="coffee", coffee_from="تحبّوني"),
     dict(id="final", text="ياخي أنا باش نعدّي البيرمي وإلا باش نحلّ قهوة؟!",
          tags="[exasperated] [sighs]", edge=("+4%", "+3Hz"), pause=0.40, mood="final"),
@@ -262,6 +262,64 @@ def tts_edge(line, out_mp3):
         raise RuntimeError("Edge TTS produced no audio")
 
 
+_XTTS_DIR = None
+
+
+def xtts_prepare(lines, workdir, ref):
+    """Run the XTTS-v2 worker (its own virtualenv: XTTS_PYTHON) once for all lines."""
+    global _XTTS_DIR
+    py = os.environ.get("XTTS_PYTHON")
+    if not py or not Path(py).exists():
+        raise RuntimeError("XTTS_PYTHON (python of the coqui-tts virtualenv) not set")
+    _XTTS_DIR = Path(workdir) / "xtts"
+    _XTTS_DIR.mkdir(exist_ok=True)
+    js = Path(workdir) / "xtts_lines.json"
+    js.write_text(json.dumps([{"id": l["id"], "text": l.get("say", l["text"]), "speed": l.get("speed", 1.0)} for l in lines],
+                             ensure_ascii=False), encoding="utf-8")
+    run([py, ROOT / "xtts_worker.py", js, ref, _XTTS_DIR])
+
+
+def tts_xtts(line, out_wav):
+    src = _XTTS_DIR / f"{line['id']}.wav"
+    semis = line.get("pitch", 0)
+    af = "anull" if not semis else f"rubberband=pitch={2 ** (semis / 12):.5f}:formant=preserved"
+    run(["ffmpeg", "-y", "-v", "error", "-i", src, "-af", af, out_wav])
+
+
+def voice_reference(video, workdir):
+    """Clean voice sample taken from the source video's own audio track (used to clone the voice)."""
+    ref = Path(workdir) / "voice_ref.wav"
+    run(["ffmpeg", "-y", "-v", "error", "-i", video, "-vn", "-ac", "1", "-ar", "24000",
+         "-af", "highpass=f=90,lowpass=f=8000,afftdn=nf=-25,loudnorm=I=-18", "-t", "12", ref])
+    return ref
+
+
+def compress_pauses(x, max_pause=0.28, rel=0.12):
+    """Shorten silences inside a line (XTTS tends to leave long gaps)."""
+    win = int(0.02 * SR)
+    n = len(x) // win
+    e = np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(1))
+    thr = rel * np.percentile(e, 95)
+    keep, run_len = [], 0
+    for i in range(n):
+        run_len = run_len + 1 if e[i] < thr else 0
+        if run_len * 0.02 <= max_pause:
+            keep.append(x[i * win:(i + 1) * win])
+    return np.concatenate(keep) if keep else x
+
+
+def natural_pace(x, text, workdir, name, target_cps=10.5, max_tempo=1.45):
+    """Speed up a slow line to a natural speaking rate (pitch preserved)."""
+    cps = len(text) / (len(x) / SR)
+    if cps >= target_cps * 0.92:
+        return x
+    tempo = min(max_tempo, target_cps / cps)
+    a, b = Path(workdir) / f"pace_{name}_in.wav", Path(workdir) / f"pace_{name}_out.wav"
+    write_wav(a, x)
+    run(["ffmpeg", "-y", "-v", "error", "-i", a, "-af", f"rubberband=tempo={tempo:.3f}", b])
+    return read_wav_mono(b)
+
+
 def trim_silence(x, thr=0.01, pad=0.05):
     idx = np.where(np.abs(x) > thr)[0]
     if len(idx) == 0:
@@ -271,21 +329,29 @@ def trim_silence(x, thr=0.01, pad=0.05):
     return x[a:b]
 
 
-def build_voice(lines, mode, workdir, voice_file=None):
+def build_voice(lines, mode, workdir, voice_file=None, ref=None):
     """Returns (voice signal, list of (start, end) per line)."""
     if voice_file:
         return voice_from_recording(lines, voice_file)
-    engines = {"elevenlabs": [tts_elevenlabs], "edge": [tts_edge],
-               "auto": [tts_elevenlabs, tts_edge]}[mode]
+    engines = {"elevenlabs": [tts_elevenlabs], "edge": [tts_edge], "xtts": [tts_xtts],
+               "auto": [tts_elevenlabs, tts_xtts, tts_edge]}[mode]
+    if tts_xtts in engines:
+        try:
+            xtts_prepare(lines, workdir, ref)
+        except Exception as e:
+            log(f"XTTS unavailable: {e}")
+            engines = [e2 for e2 in engines if e2 is not tts_xtts]
     last_err = None
     for eng in engines:
         try:
             parts, spans, t = [], [], 0.25
             parts.append(np.zeros(int(0.25 * SR), np.float32))
             for ln in lines:
-                mp3 = Path(workdir) / f"tts_{ln['id']}.mp3"
+                mp3 = Path(workdir) / f"tts_{ln['id']}.{'wav' if eng is tts_xtts else 'mp3'}"
                 eng(ln, mp3)
                 seg = trim_silence(read_wav_mono(mp3))
+                if eng is tts_xtts:
+                    seg = natural_pace(compress_pauses(seg), ln["text"], workdir, ln["id"])
                 parts.append(seg)
                 spans.append((t, t + len(seg) / SR))
                 t += len(seg) / SR + ln["pause"]
@@ -716,7 +782,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input", default="1000020128.mp4")
     ap.add_argument("--outdir", default="output")
-    ap.add_argument("--tts", choices=["auto", "elevenlabs", "edge"], default="auto")
+    ap.add_argument("--tts", choices=["auto", "elevenlabs", "xtts", "edge"], default="auto")
+    ap.add_argument("--voice-ref", help="sample used to clone the voice with XTTS (default: the video's own audio)")
     ap.add_argument("--voice-file", help="your own recording of the dialogue (skips TTS)")
     ap.add_argument("--lipsync", choices=["auto", "musetalk", "latentsync", "wav2lip", "none"], default="auto")
     ap.add_argument("--short", action="store_true", help="shorter dialogue (if the clip is short)")
@@ -739,7 +806,8 @@ def main():
     info = probe(src)
     face = analyse_face(src)
 
-    voice, spans = build_voice(lines, args.tts, work, args.voice_file)
+    ref = args.voice_ref or voice_reference(src, work)
+    voice, spans = build_voice(lines, args.tts, work, args.voice_file, ref)
     total = len(voice) / SR + 0.6
     voice = np.concatenate([voice, np.zeros(int(total * SR) - len(voice), np.float32)])
     voice_wav = out / "voice_tunisian.wav"
