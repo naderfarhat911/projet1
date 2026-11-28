@@ -181,21 +181,65 @@ def analyse_face(video, samples=40):
 # --------------------------------------------------------------------------------------
 # 3. voice
 # --------------------------------------------------------------------------------------
+EL_API = "https://api.elevenlabs.io"
+_EL_VOICE = None
+
+
+def _el_headers():
+    # With a cloud "network secret" the proxy injects the real key: any placeholder value works then.
+    return {"xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or "injected-by-proxy",
+            "Content-Type": "application/json"}
+
+
+def elevenlabs_voice():
+    """ELEVENLABS_VOICE_ID if set, otherwise pick a young female Tunisian voice from the shared Voice Library."""
+    global _EL_VOICE
+    import requests
+    if _EL_VOICE:
+        return _EL_VOICE
+    if os.environ.get("ELEVENLABS_VOICE_ID"):
+        _EL_VOICE = os.environ["ELEVENLABS_VOICE_ID"]
+        return _EL_VOICE
+    found = []
+    for params in ({"language": "ar", "accent": "tunisian", "gender": "female"},
+                   {"search": "tunisian", "gender": "female"},
+                   {"search": "tunisienne", "gender": "female"},
+                   {"language": "ar", "search": "maghreb", "gender": "female"}):
+        r = requests.get(f"{EL_API}/v1/shared-voices", headers=_el_headers(),
+                         params=dict(params, page_size=30), timeout=60)
+        if r.status_code != 200:
+            raise RuntimeError(f"ElevenLabs voice search HTTP {r.status_code}: {r.text[:200]}")
+        found = r.json().get("voices", [])
+        if found:
+            break
+    if not found:
+        raise RuntimeError("no Tunisian female voice found in the Voice Library - set ELEVENLABS_VOICE_ID")
+    young = [v for v in found if (v.get("age") or "") in ("young", "middle_aged", "")] or found
+    v = max(young, key=lambda v: (v.get("cloned_by_count") or 0) + (v.get("usage_character_count_1y") or 0) / 1e5)
+    log(f"ElevenLabs voice: {v.get('name')} (accent={v.get('accent')}, age={v.get('age')}) id={v['voice_id']}")
+    r = requests.post(f"{EL_API}/v1/voices/add/{v['public_owner_id']}/{v['voice_id']}", headers=_el_headers(),
+                      json={"new_name": f"Oumayma - {v.get('name')}"[:40]}, timeout=60)
+    if r.status_code == 200:
+        _EL_VOICE = r.json().get("voice_id", v["voice_id"])
+    else:
+        log(f"could not add voice to library (HTTP {r.status_code}), trying it directly")
+        _EL_VOICE = v["voice_id"]
+    return _EL_VOICE
+
+
 def tts_elevenlabs(line, out_mp3):
     import requests
-    key = os.environ.get("ELEVENLABS_API_KEY")
-    voice = os.environ.get("ELEVENLABS_VOICE_ID")
-    if not key or not voice:
-        raise RuntimeError("ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID missing")
+    voice = elevenlabs_voice()
     model = os.environ.get("ELEVENLABS_MODEL", "eleven_v3")
-    text = f"{line['tags']} {line['text']}" if model == "eleven_v3" else line["text"]
-    r = requests.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
-        headers={"xi-api-key": key, "Content-Type": "application/json"},
-        json={"text": text, "model_id": model, "language_code": "ar",
-              "voice_settings": {"stability": 0.35 if line["mood"] != "coffee" else 0.0,
-                                 "similarity_boost": 0.8}},
-        timeout=120)
+    v3 = model == "eleven_v3"
+    text = f"{line['tags']} {line['text']}" if v3 else line["text"]
+    if v3:   # v3 only accepts 0.0 (creative), 0.5 (natural), 1.0 (robust)
+        settings = {"stability": 0.0 if line["mood"] in ("coffee", "final", "intro") else 0.5}
+    else:
+        settings = {"stability": 0.3, "similarity_boost": 0.8, "style": 0.6}
+    r = requests.post(f"{EL_API}/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
+                      headers=_el_headers(), json={"text": text, "model_id": model, "voice_settings": settings},
+                      timeout=180)
     if r.status_code != 200:
         raise RuntimeError(f"ElevenLabs HTTP {r.status_code}: {r.text[:300]}")
     Path(out_mp3).write_bytes(r.content)
