@@ -29,6 +29,8 @@ Fichiers produits dans `output/` :
 | `--voice-file ma_voix.wav` | utilise **votre propre enregistrement** à la place de la synthèse vocale (souvent le plus authentique) |
 | `--lipsync auto\|musetalk\|latentsync\|wav2lip\|none` | `auto` essaie MuseTalk, puis LatentSync, puis Wav2Lip (si autorisé) |
 | `--short` | dialogue raccourci, si le clip d'origine est court |
+| `--broll photo.jpg` | photo de la même scène, utilisée en plans de coupe (zoom lent) si le clip est trop court |
+| `--keep-overlay` | ne pas effacer une bulle/texte incrusté dans la vidéo |
 | `--keep-work` | conserve les fichiers intermédiaires |
 
 ## Choix techniques
@@ -61,3 +63,19 @@ Fichiers produits dans `output/` :
 À la fin, le script contrôle le codec (H.264/AAC), l'égalité des durées audio et vidéo (écart < 0,15 s),
 le décalage de départ (< 50 ms) et les proportions. Le résultat est dans `output/report.json`.
 Pour juger la qualité du lip-sync, il faut regarder la vidéo : aucune mesure automatique ne la remplace.
+
+## Rendu actuel (28/11/2026)
+
+Commande utilisée :
+
+```bash
+export SSL_CERT_FILE=/root/.ccr/ca-bundle.crt   # uniquement dans le conteneur cloud Claude Code
+python generate_video.py --input input/1000020128.mp4 --broll input/photo_voiture.jpg --tts edge --lipsync none
+python generate_video.py --input input/1000020128.mp4 --broll input/photo_voiture.jpg --tts edge --lipsync none --short --outdir output/version_courte
+```
+
+- Voix : Edge TTS `ar-TN-ReemNeural` (gratuite ; pas de clé ElevenLabs disponible).
+- Lip-sync : non nécessaire, Oumayma est filmée de dos (bouche jamais visible) ; une voix off est naturelle.
+- La bulle « كيفاش باش نعدي الإمتحان؟ » de la vidéo d'origine est effacée automatiquement (inpainting OpenCV).
+- Le clip ne dure que 10 s : il est légèrement ralenti (×0,9) et entrecoupé de plans de la photo
+  (passager crispé, rétroviseur, panneaux, volant).

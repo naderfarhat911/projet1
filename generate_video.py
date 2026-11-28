@@ -207,8 +207,9 @@ def tts_edge(line, out_mp3):
     voice = os.environ.get("EDGE_VOICE", "ar-TN-ReemNeural")
     rate, pitch = line["edge"]
     kw = {}
-    if os.environ.get("EDGE_PROXY"):
-        kw["proxy"] = os.environ["EDGE_PROXY"]
+    proxy = os.environ.get("EDGE_PROXY") or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if proxy:
+        kw["proxy"] = proxy
 
     async def go():
         await edge_tts.Communicate(line["text"], voice, rate=rate, pitch=pitch, **kw).save(str(out_mp3))
@@ -311,6 +312,105 @@ def fit_video(src, info, target, out):
         fc = "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0[p];[p]loop=loop=%d:size=32767:start=0[v]" % (reps - 1)
         run(base + ["-filter_complex", fc, "-map", "[v]", "-t", f"{target:.3f}"] + enc + [out])
         log("WARNING: looped video - consider --short or a longer clip for a more natural result.")
+
+
+def detect_overlay(video, samples=40):
+    """Mask of a static burned-in overlay (speech bubble, sticker) in the top third of the frame."""
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    fr = []
+    for k in range(samples):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(k * n * 0.8 / samples))   # skip a possible fade-out
+        ok, f = cap.read()
+        if ok:
+            fr.append(f.astype(np.float32))
+    cap.release()
+    fr = np.array(fr)
+    std = fr.std(0).mean(2)
+    gray = cv2.cvtColor(np.median(fr, 0).astype(np.uint8), cv2.COLOR_BGR2GRAY)
+    H, W = gray.shape
+    m = ((std < 12) & ((gray > 215) | (gray < 70))).astype(np.uint8) * 255
+    m[int(0.35 * H):] = 0
+    cnt, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    if cnt < 2:
+        return None
+    main = max(range(1, cnt), key=lambda i: st[i, 4])
+    if st[main, 4] < 0.01 * H * W:
+        return None
+    x, y, w, h = st[main, :4]
+    pad = int(0.08 * W)
+    mask = np.zeros_like(m)
+    for i in range(1, cnt):
+        a, b, c, d, area = st[i]
+        if area > 15 and a >= x - pad and a + c <= x + w + pad and b >= y - pad and b + d <= y + h + pad:
+            pts = np.column_stack(np.where(lab == i))[:, ::-1]
+            cv2.fillPoly(mask, [cv2.convexHull(pts)], 255)
+    mask = cv2.dilate(mask, np.ones((15, 15), np.uint8))
+    log(f"overlay detected at x={x} y={y} w={w} h={h} - it will be removed")
+    return mask
+
+
+def remove_overlay(src, info, mask, out):
+    """Inpaint the overlay on every frame (OpenCV Telea, soft edges)."""
+    import cv2
+    W, H = info["width"], info["height"]
+    cap = cv2.VideoCapture(str(src))
+    ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
+                           "-r", str(info["fps"]), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
+                           "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE)
+    small = cv2.resize(mask, (W // 2, H // 2))
+    soft = (cv2.GaussianBlur(mask, (21, 21), 0) / 255.0)[..., None]
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        r = cv2.inpaint(cv2.resize(f, (W // 2, H // 2)), small, 9, cv2.INPAINT_TELEA)
+        r = cv2.resize(r, (W, H), interpolation=cv2.INTER_CUBIC)
+        ff.stdin.write((f * (1 - soft) + r * soft).astype(np.uint8).tobytes())
+    cap.release()
+    ff.stdin.close()
+    ff.wait()
+
+
+BROLL_SHOTS = [  # (focus x, focus y, zoom start, zoom end) on the cut-away photo
+    (0.12, 0.55, 1.6, 2.1),   # passenger gripping the seat
+    (0.90, 0.33, 2.0, 2.7),   # rear-view mirror
+    (0.70, 0.37, 1.5, 2.0),   # road signs
+    (0.60, 0.48, 1.3, 1.6),   # hands on the wheel
+]
+
+
+def fit_video_broll(src, info, target, image, out, work):
+    """Short clip + photo: clip slightly slowed, cut into chunks, with Ken-Burns shots of the photo in between."""
+    W, H, fps = info["width"], info["height"], info["fps"]
+    speed = 0.9
+    vlen = info["duration"] / speed
+    rest = target - vlen
+    k = min(len(BROLL_SHOTS), max(1, math.ceil(rest / 4.5)))
+    shot = rest / k
+    chunk = info["duration"] / (k + 1)
+    log(f"clip {info['duration']:.1f}s for {target:.1f}s: {k + 1} clip parts + {k} photo shots of {shot:.1f}s")
+    parts = []
+    enc = ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", "-r", str(fps)]
+    for i in range(k + 1):
+        p = Path(work) / f"part_v{i}.mp4"
+        run(["ffmpeg", "-y", "-v", "error", "-ss", f"{i * chunk:.3f}", "-t", f"{chunk:.3f}", "-i", src, "-an",
+             "-vf", f"setpts={1 / speed:.4f}*PTS,scale={W}:{H},setsar=1"] + enc + [p])
+        parts.append(p)
+        if i < k:
+            fx, fy, z0, z1 = BROLL_SHOTS[i]
+            nf = int(round(shot * fps))
+            z = f"{z0}+({z1}-{z0})*on/{nf}"
+            vf = (f"scale={2 * W}:{2 * H}:force_original_aspect_ratio=increase,crop={2 * W}:{2 * H},"
+                  f"zoompan=z='{z}':x='max(0,min(iw-iw/zoom,{fx}*iw-iw/zoom/2))':"
+                  f"y='max(0,min(ih-ih/zoom,{fy}*ih-ih/zoom/2))':d={nf}:s={W}x{H}:fps={fps},setsar=1")
+            p = Path(work) / f"part_p{i}.mp4"
+            run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", image, "-vf", vf, "-frames:v", str(nf)] + enc + [p])
+            parts.append(p)
+    lst = Path(work) / "parts.txt"
+    lst.write_text("".join(f"file '{p}'\n" for p in parts))
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-t", f"{target:.3f}"] + enc + [out])
 
 
 # --------------------------------------------------------------------------------------
@@ -466,6 +566,12 @@ def split_cues(text, a, b, max_chars=38):
         tok = tok.strip()
         if not tok:
             continue
+        if not any(ch.isalpha() for ch in tok):      # lone punctuation ("!") sticks to the previous piece
+            if cur:
+                cur += tok
+            elif pieces:
+                pieces[-1] += tok
+            continue
         if cur and len(cur) + len(tok) + 1 > max_chars:
             pieces.append(cur)
             cur = tok
@@ -570,6 +676,8 @@ def main():
     ap.add_argument("--voice-file", help="your own recording of the dialogue (skips TTS)")
     ap.add_argument("--lipsync", choices=["auto", "musetalk", "latentsync", "wav2lip", "none"], default="auto")
     ap.add_argument("--short", action="store_true", help="shorter dialogue (if the clip is short)")
+    ap.add_argument("--broll", help="photo of the same scene, used as cut-aways when the clip is too short")
+    ap.add_argument("--keep-overlay", action="store_true", help="do not remove a burned-in speech bubble")
     ap.add_argument("--keep-work", action="store_true")
     args = ap.parse_args()
 
@@ -597,8 +705,17 @@ def main():
     if info["duration"] < total * 0.6 and not args.short:
         log("TIP: the clip is much shorter than the dialogue - --short will look more natural.")
 
+    clean = src
+    if not args.keep_overlay:
+        mask = detect_overlay(src)
+        if mask is not None:
+            clean = work / "clean.mp4"
+            remove_overlay(src, info, mask, clean)
     fitted = work / "fitted.mp4"
-    fit_video(src, info, total, fitted)
+    if args.broll and info["duration"] / 0.9 < total:
+        fit_video_broll(clean, info, total, args.broll, fitted, work)
+    else:
+        fit_video(clean, info, total, fitted)
     synced = work / "synced.mp4"
     used = lipsync(fitted, voice_wav, synced, work, args.lipsync)
 
@@ -616,6 +733,8 @@ def main():
             zoom = (a + char_frac(l["text"], l["coffee_from"]) * (b - a) - 0.1, b + 0.6)
 
     final = out / "oumayma_schumacher_final.mp4"
+    if face["face_ratio"] < 0.3:
+        face["center"] = (0.55, 0.45)
     final_edit(synced, voice_wav, sfx_wav, ass, final, info, face, zoom, total)
     rep = verify(final, total, info)
     rep.update(lipsync=used or "none", output=str(final.resolve()))
