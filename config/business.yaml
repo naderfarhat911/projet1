@@ -1,0 +1,16 @@
+# Paramètres de l'entreprise. Toute valeur marquée ASSUMPTION doit être confirmée.
+currency: CAD
+province: QC                 # ASSUMPTION (H3)
+target_gain: 0.33            # cible de 33 %
+target_mode: markup          # markup = gain / coût total (défaut, H1) ; margin = gain / prix de vente
+fx_to_cad:                   # ASSUMPTION : taux à mettre à jour
+  CAD: 1.0
+  USD: 1.37
+  EUR: 1.50
+  CNY: 0.19
+fx_safety_margin: 0.03       # majoration appliquée aux achats en devise étrangère
+monthly_overhead: 80.0       # ASSUMPTION : abonnement Shopify, applications, domaine, outils
+expected_orders_per_month: 100   # ASSUMPTION : sert à répartir les frais fixes par commande
+budget: null                 # À définir par le propriétaire (H5)
+basket_range: [20, 80]       # plage de prix de vente cible (CAD)
+market_tolerance: 1.10       # prix listé <= 110 % de la médiane du marché

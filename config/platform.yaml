@@ -1,0 +1,9 @@
+# Décision de plateforme (SPEC §3). Tout changement doit être justifié par un recalcul chiffré.
+platform: shopify
+fulfilment: dropshipping          # DSers/AliExpress, CJ Dropshipping, Zendrop ou équivalent
+prefer_warehouses: [CA, US]
+phase2_candidate: amazon_ca       # seulement pour des produits validés, avec stock réel
+rationale: >
+  Boutique propre : contrôle de la marque et du client, dropshipping permis,
+  mise en marché rapide. Amazon.ca : dropshipping direct très restreint,
+  commission + FBA rendent le 33 % difficile.

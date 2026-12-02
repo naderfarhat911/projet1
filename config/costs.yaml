@@ -1,0 +1,15 @@
+# Coûts par commande (CAD). Toutes ces valeurs sont des ASSUMPTION à remplacer
+# par les données réelles dès que possible.
+packaging: 0.50
+ads_cac: 10.00                 # coût d'acquisition client par commande
+returns_allowance: 1.50
+chargeback_allowance: 0.20
+payment_fixed: 0.30
+payment_rate: 0.029
+platform_rate: 0.0             # 0 pour Shopify (hors frais de passerelle externe)
+
+# Scénario pessimiste (SPEC §4.4)
+pessimistic:
+  product_cost_mult: 1.10
+  ads_cac_mult: 1.25
+  returns_mult: 2.0
