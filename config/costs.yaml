@@ -1,12 +1,22 @@
 # Coûts par commande (CAD). Toutes ces valeurs sont des ASSUMPTION à remplacer
-# par les données réelles dès que possible.
+# par les données réelles ; l'agent finance les recalibre à partir des ventes.
+
+# --- Coûts fixes par commande ---
 packaging: 0.50
-ads_cac: 10.00                 # coût d'acquisition client par commande
-returns_allowance: 1.50
-chargeback_allowance: 0.20
-payment_fixed: 0.30
-payment_rate: 0.029
-platform_rate: 0.0             # 0 pour Shopify (hors frais de passerelle externe)
+ads_cac: 10.00                 # coût d'acquisition client par commande (publicité, hors taxes)
+returns_allowance: 1.50        # provision retours / remboursements
+chargeback_allowance: 0.20     # provision rétrofacturations (incl. frais de litige)
+payment_fixed: 0.30            # frais fixe par transaction
+brokerage: 0.00                # courtage douanier par colis (0 si expédition DDP)
+lost_parcel_allowance: 0.40    # provision colis perdus / endommagés renvoyés
+customer_service: 0.50         # outils/temps de service client par commande
+
+# --- Frais proportionnels ---
+payment_rate: 0.029            # frais de paiement en % du prix
+platform_rate: 0.0             # 0 pour Shopify (hors passerelle externe)
+discount_rate: 0.05            # rabais / codes promo moyens en % du prix
+supplier_payment_fx_fee_rate: 0.025   # frais de change carte sur achats fournisseur
+ads_tax_rate: 0.14975          # TPS+TVQ facturées sur la pub (perdues si non inscrit)
 
 # Scénario pessimiste (SPEC §4.4)
 pessimistic:

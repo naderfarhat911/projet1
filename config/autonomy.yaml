@@ -1,0 +1,24 @@
+# Garde-fous des agents autonomes (SPEC §14). Le propriétaire fixe ces limites
+# une fois ; les agents agissent seuls à l'intérieur, et s'arrêtent / signalent
+# au-delà.
+mode: dry_run                # dry_run (simule, n'écrit rien) | live (agit sur la boutique)
+kill_switch: false           # true = tous les agents s'arrêtent immédiatement
+
+catalog:
+  max_active_products: 10
+  max_new_products_per_run: 3
+  publish_without_description: false   # sans description vérifiée -> brouillon + signalement
+
+pricing:
+  max_price_change_pct_per_run: 0.15   # variation max par passage (évite les à-coups)
+
+finance:
+  lookback_days: 30
+  stop_rule_min_orders: 30             # pause auto si gain < cible après N commandes
+
+spend_caps:                            # appliqués aux paiements configurés à l'installation
+  daily_ad_budget: 30.0                # CAD, plafond fixé dans la plateforme pub
+  monthly_total: 1500.0                # CAD, plafond de la carte dédiée (prépayée / limite)
+
+reporting:
+  every_days: 7

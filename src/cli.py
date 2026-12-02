@@ -10,45 +10,42 @@ from pathlib import Path
 import pandas as pd
 
 from . import actuals as act
-from . import ingest, pipeline, report, shopify
+from . import pipeline
 from .config import ROOT, load_config
-from .pricing import Costs, gain_ratio, listed_price, min_price
+from .pricing import gain_ratio, listed_price, market_positioned_price, min_price
 from .scenarios import from_config
 
 
 def cmd_build(a):
     cfg = load_config(a.config_dir)
-    data, reports = Path(a.data_dir), Path(a.reports_dir)
-    data.mkdir(parents=True, exist_ok=True)
-    reports.mkdir(parents=True, exist_ok=True)
-    cand = ingest.build_candidates(a.raw_dir, cfg["business"], cfg["filters"])
-    cand.to_csv(data / "candidates.csv", index=False)
-    short, rejected, _ = pipeline.evaluate(cand, cfg)
-    short.to_csv(data / "shortlist.csv", index=False)
-    rejected.to_csv(reports / "rejected.csv", index=False)
-    report.write_launch_batch(reports / "launch_batch.md", short, rejected, cfg)
-    if not short.empty:
-        shopify.to_shopify(short).to_csv(reports / "shopify_import.csv", index=False)
+    cand, short, rejected, _ = pipeline.build_all(a.raw_dir, a.data_dir, a.reports_dir, cfg)
     print(f"{len(cand)} candidats (rangs {cfg['filters']['rank_min']}-"
           f"{cfg['filters']['rank_max']}) -> {len(short)} retenus, {len(rejected)} rejetés")
 
 
 def cmd_price(a):
     cfg = load_config(a.config_dir)
-    c, b = cfg["costs"], cfg["business"]
-    costs = Costs(
-        product_cost=a.cost, intl_shipping=a.shipping, duties_taxes_import=a.duties,
-        packaging=c["packaging"], ads_cac=a.cac if a.cac is not None else c["ads_cac"],
-        returns_allowance=c["returns_allowance"], chargeback_allowance=c["chargeback_allowance"],
-        payment_fixed=c["payment_fixed"],
-        overhead_per_order=b["monthly_overhead"] / b["expected_orders_per_month"],
-        payment_rate=c["payment_rate"], platform_rate=c["platform_rate"],
-    )
+    if a.cac is not None:
+        cfg["costs"]["ads_cac"] = a.cac
+    b = cfg["business"]
+    costs = pipeline.costs_for_row(
+        {"unit_cost": a.cost, "shipping_cost": a.shipping, "duties": a.duties}, cfg)
     g, mode = b["target_gain"], b["target_mode"]
-    pess = from_config(costs, c)
-    p = listed_price(pess, g, mode)
+    pess = from_config(costs, cfg["costs"])
+    floor = min_price(pess, g, mode)
+    print(f"Coûts fixes par commande (toutes dépenses) : {costs.fixed:.2f} $ ; "
+          f"frais proportionnels : {costs.rate*100:.1f} %")
     print(f"Prix minimal nominal : {min_price(costs, g, mode):.2f} $")
-    print(f"Prix listé (protégé pessimiste) : {p:.2f} $")
+    print(f"Plancher 33 % (scénario pessimiste) : {floor:.2f} $")
+    if a.market is not None:
+        p = market_positioned_price(floor, a.market, b["market_position"], b["market_tolerance"])
+        if p is None:
+            print(f"NON VIABLE : plancher > plafond marché ({a.market * b['market_tolerance']:.2f} $)")
+            return
+    else:
+        p = listed_price(pess, g, mode)
+        print("(sans --market : prix = plancher arrondi)")
+    print(f"Prix de vente : {p:.2f} $")
     print(f"Gain nominal : {gain_ratio(costs, p, mode)*100:.1f} %  |  "
           f"pessimiste : {gain_ratio(pess, p, mode)*100:.1f} %  (mode {mode})")
 
@@ -81,6 +78,7 @@ def main(argv=None):
     pr.add_argument("--shipping", type=float, default=0.0)
     pr.add_argument("--duties", type=float, default=0.0)
     pr.add_argument("--cac", type=float, default=None)
+    pr.add_argument("--market", type=float, default=None, help="prix médian du marché (CAD)")
     pr.set_defaults(fn=cmd_price)
 
     ac = sub.add_parser("actuals")

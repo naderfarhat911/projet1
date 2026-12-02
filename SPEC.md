@@ -20,6 +20,12 @@ chez des fournisseurs AliExpress / Alibaba (ou agents équivalents), avec :
    après *tous* les achats et dépenses (voir §4 pour la définition exacte).
 3. **Vente** : boutique en ligne fonctionnelle, légale au Canada (taxes,
    bilinguisme, conformité), avec un processus de commande à livraison.
+4. **Prix juste** : prix aligné sur le marché canadien (ni plus cher, ni
+   bradé), le 33 % étant un **plancher** et non le prix de vente (§4.5).
+5. **Autonomie totale** : après une installation unique par le propriétaire
+   (`docs/owner_setup.md`), des agents font tout seuls la veille marché, la
+   sélection, la tarification, la mise en vente, les pauses, le suivi du gain
+   réel et les rapports, à l'intérieur de garde-fous fixés une fois (§14).
 
 ### Hors périmètre (pour l'instant)
 - Vente en magasin physique, B2B/gros, marketplaces hors Canada.
@@ -35,6 +41,7 @@ chez des fournisseurs AliExpress / Alibaba (ou agents équivalents), avec :
 | H2 | Le 33 % se mesure | Par produit **et** en cumulatif mensuel | Oui |
 | H3 | Province de l'entreprise | Québec (boutique bilingue, français obligatoire) | Oui |
 | H4 | Modèle d'approvisionnement | Dropshipping (aucun inventaire) au départ ; stock local si un produit se vend bien | Oui |
+| H8 | Niveau d'autonomie | Agents autonomes dans des garde-fous ; propriétaire = installation unique + lecture des rapports | Non (demandé) |
 | H5 | Budget de démarrage | À définir par le propriétaire (`config/business.yaml`) | Oui |
 | H6 | Devise | CAD, prix affichés hors taxes ou taxes incluses selon la plateforme | Non |
 | H7 | Source du classement des ventes | Voir §5.2 (plusieurs sources croisées) | Non |
@@ -86,6 +93,17 @@ Phase 1, avec stock réel (FBA/FBM), après recalcul des marges selon §4.
 | `payment_rate` | Frais de paiement en % du prix de vente (ex. 2,9 %) |
 | `platform_rate` | Commission plateforme en % (0 pour Shopify hors frais de transaction externes) |
 | `overhead_per_order` | Frais fixes mensuels répartis par commande (abonnement Shopify, applications, domaine, comptable, outils) |
+| `brokerage` | Courtage douanier par colis (0 si expédition DDP) |
+| `lost_parcel_allowance` | Provision colis perdus / endommagés à renvoyer |
+| `customer_service` | Outils et temps de service client par commande |
+| `discount_rate` | Rabais et codes promo moyens (% du prix, ajouté à `r`) |
+| frais de change fournisseur | `supplier_payment_fx_fee_rate` appliqué au coût produit et au transport (carte en devise étrangère) |
+| TPS à l'importation | Non récupérable tant que l'entreprise n'est pas inscrite (`gst_registered: false`) : ajoutée aux droits |
+| Taxes sur la publicité | TPS+TVQ facturées sur la pub, non récupérables si non inscrit : ajoutées au CAC |
+
+Non inclus (hors gain d'exploitation) : impôt sur le revenu, rémunération du
+propriétaire. Les valeurs de `config/costs.yaml` sont des hypothèses ;
+l'agent finance compare au réel.
 
 Les taxes de vente perçues (TPS/TVH/TVQ/TVP) **ne sont pas** du revenu : elles
 sont exclues du prix `P` ci-dessous et remises aux autorités.
@@ -139,6 +157,19 @@ Un produit n'est **vendable** que si **toutes** les conditions sont vraies :
 Si le prix requis est trop élevé par rapport au marché, **le produit est
 rejeté** — on ne baisse jamais la cible de 33 % pour « sauver » un produit.
 
+### 4.5 Positionnement prix : juste pour le client, payant pour le propriétaire
+
+- **Plancher** = prix minimal qui donne 33 % dans le scénario pessimiste.
+- **Cible** = `market_position` × médiane du marché (défaut 95 % : un peu moins
+  cher que la concurrence, sans la brader).
+- **Plafond** = `market_tolerance` × médiane (défaut 110 %).
+- Prix de vente = max(plancher, cible), arrondi à `.99`, sans dépasser le plafond.
+  Plancher > plafond → produit rejeté.
+
+Conséquence : quand les coûts le permettent, le gain réel dépasse 33 % (on ne
+laisse pas d'argent sur la table) ; le client paie toujours un prix proche ou
+sous le marché ; on ne lance jamais une guerre de prix.
+
 ---
 
 ## 5. Sélection des produits (rang 11 à 20)
@@ -189,12 +220,14 @@ Les 10 meilleurs scores parmi les produits ayant passé les filtres forment le
 
 ## 6. Processus opérationnel (commande → livraison)
 
+Tout est automatique après l'installation unique :
+
 1. Client commande sur Shopify (paiement Shopify Payments / PayPal).
-2. Commande transmise automatiquement au fournisseur (DSers/CJ/Zendrop) ; vérification manuelle des premières commandes.
-3. Suivi : numéro de suivi poussé au client par courriel (bilingue).
-4. Service client : modèles de réponses FR/EN, délai de réponse ≤ 24 h.
-5. Retours/remboursements : politique claire publiée (délais, frais, adresse de retour au Canada si possible).
-6. Comptabilité : enregistrement de chaque commande avec coûts réels pour mesurer le gain réel vs cible 33 %.
+2. Commande transmise **automatiquement** au fournisseur par DSers/CJ (commande auto, carte dédiée à plafond).
+3. Suivi synchronisé automatiquement ; Shopify envoie le numéro de suivi au client (bilingue).
+4. Service client : FAQ et réponses automatiques FR/EN (phase 1) ; agent de service client (phase 2).
+5. Retours/remboursements : politique publiée ; remboursements sous un seuil traités automatiquement (phase 2), au-delà signalés.
+6. Comptabilité : l'agent finance mesure chaque jour le gain réel vs 33 % et met en pause les produits non rentables.
 
 ---
 
@@ -232,7 +265,18 @@ projet1/
 │   ├── ingest.py              # lecture des exports/APIs → candidates.csv
 │   ├── filters.py             # application des filtres §5.3
 │   ├── scoring.py             # score §5.4
-│   └── report.py              # génère rapports Markdown/CSV
+│   ├── report.py              # génère rapports Markdown/CSV
+│   └── agents/                # agents autonomes (§14)
+│       ├── orchestrator.py    # exécute tous les agents, kill switch, mode dry_run/live
+│       ├── context.py         # état (data/state.json), journal (data/journal.jsonl), garde-fous
+│       ├── connectors.py      # Shopify Admin API + boutique en mémoire
+│       ├── market_watch.py    # réévalue tout dès qu'une donnée marché entre
+│       ├── catalog.py         # met en vente les produits retenus
+│       ├── pricing_agent.py   # ajuste les prix, met en pause les non rentables
+│       ├── finance.py         # gain réel, règle d'arrêt
+│       └── reporting.py       # rapport au propriétaire
+├── automation/
+│   └── daily_run_prompt.md    # tâche planifiée quotidienne (recherche + agents)
 ├── tests/
 │   ├── test_pricing.py
 │   ├── test_scenarios.py
@@ -287,6 +331,19 @@ Chaque phase se termine par un commit et la vérification de ses critères.
 - Script `src/actuals.py` : lit les commandes réelles + dépenses pub, calcule le gain réel par produit vs cible 33 % ; signale les produits < 33 % (augmenter le prix, renégocier, ou arrêter).
 - **Acceptation** : rapport mensuel `reports/actuals_YYYY-MM.md`.
 
+### Phase 7 — Agents autonomes (fait)
+- Orchestrateur + agents veille marché, catalogue, prix, finance, rapport ; garde-fous `config/autonomy.yaml`.
+- **Acceptation** : tests avec boutique en mémoire — respect des plafonds, dry_run sans effet, kill switch, plancher jamais franchi, pause automatique, signalements.
+
+### Phase 8 — Mise en service
+- Installation unique par le propriétaire (`docs/owner_setup.md`), validation du connecteur Shopify sur une boutique de développement, passage `mode: live`, activation de la tâche planifiée quotidienne.
+
+### Phase 9 — Extension de l'autonomie
+- Agent publicité (API Meta/Google : dépenses réelles → CAC réel, ajustement des budgets sous plafond).
+- Agent fournisseur (API CJ/DSers : coûts réels, ruptures de stock, fournisseur de secours).
+- Agent service client (réponses FR/EN, remboursements sous seuil).
+- Recalibrage automatique de `costs.yaml` à partir du réel.
+
 ---
 
 ## 10. Indicateurs de succès (KPI)
@@ -337,6 +394,41 @@ ou 3 semaines de publicité est mis en pause pour analyse (prix, CAC, fournisseu
 - Lire ce fichier en entier avant chaque session ; ne pas modifier les décisions de §3 et §4 sans justification chiffrée.
 - Ne jamais inventer de données de marché, de prix fournisseur ou de classements : toute valeur doit provenir d'une source tracée dans `data/sources_log.md` ou être marquée `ASSUMPTION`.
 - Les calculs de prix et de marge sont des fonctions pures, testées ; toute modification de formule exige une mise à jour des tests.
-- Ne rien publier, acheter ni envoyer (courriels, commandes fournisseurs, publicités) sans confirmation explicite du propriétaire.
+- Les agents agissent seuls **uniquement** dans les garde-fous de `config/autonomy.yaml` ; ils ne modifient jamais ces garde-fous, la cible de 33 % ni la tolérance de prix. Toute situation hors garde-fous est signalée, pas exécutée.
 - Pas de secrets dans le dépôt.
 - Commits petits et descriptifs, un par tâche de phase.
+
+---
+
+## 14. Autonomie et agents
+
+### 14.1 Principe
+Le propriétaire fait une **installation unique** (`docs/owner_setup.md` : légal,
+comptes, carte dédiée à plafond, jeton Shopify). Ensuite il ne touche à rien :
+une tâche planifiée quotidienne (`automation/daily_run_prompt.md`) fait la
+recherche de marché puis lance l'orchestrateur, sauvegarde l'état et produit
+un rapport.
+
+### 14.2 Agents
+
+| Agent | Déclencheur | Fait tout seul | Signale au propriétaire |
+|---|---|---|---|
+| Recherche (LLM) | lundi / données absentes | relève rangs 11–20, offres fournisseur, prix marché, descriptions factuelles | sources inaccessibles |
+| Veille marché | nouvelle donnée | réévalue coûts, plancher, prix, score | aucune donnée |
+| Catalogue | produit retenu non en boutique | crée la fiche, met en vente (≤ plafonds) | description manquante → brouillon |
+| Prix | chaque passage | rapproche le prix du marché par pas ≤ 15 %, jamais sous le plancher ; pause si non viable | chaque pause |
+| Finance | chaque passage | gain réel par produit ; pause si < 33 % après 30 commandes | règle d'arrêt, lecture impossible |
+| Rapport | hebdo ou si signalement | `reports/agents_AAAA-MM-JJ.md` | — |
+| Exécution commandes | chaque commande | DSers/CJ commande auto + suivi (applications, pas de code) | — |
+
+### 14.3 Garde-fous (fixés une fois par le propriétaire)
+- `mode: dry_run | live` ; `kill_switch`.
+- Plafonds : produits actifs, nouveaux produits par passage, variation de prix par passage.
+- Plafond de dépense **physique** : carte dédiée à limite + budget pub quotidien fixe.
+- Plancher 33 % (pessimiste) intouchable ; plafond prix = 110 % du marché.
+- Tout est journalisé (`data/journal.jsonl`) et l'état est versionné (`data/state.json`).
+
+### 14.4 Ce qui reste au propriétaire (non délégable)
+Identité légale et fiscale, ouverture des comptes, carte de paiement et ses
+limites, acceptation des conditions des plateformes, réponse aux signalements
+graves (litige, mise en demeure, rappel de produit). Le reste est automatique.

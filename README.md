@@ -47,10 +47,24 @@ python -m src.cli actuals --orders data/orders.csv --ads data/ad_spend.csv --mon
 Gabarits : `data/templates/orders_template.csv`, `ad_spend_template.csv`.
 Signale les produits sous 33 % et applique la règle d'arrêt (≥ 30 commandes sous la cible).
 
+### 4. Mode autonome (agents)
+
+```bash
+python -m src.agents.orchestrator --dry-run   # simulation : planifie sans rien changer
+python -m src.agents.orchestrator             # selon config/autonomy.yaml (live = agit sur Shopify)
+```
+
+Agents : veille marché → catalogue → prix → finance → rapport. Garde-fous dans
+`config/autonomy.yaml` (plafonds, `kill_switch`). Installation unique :
+[`docs/owner_setup.md`](docs/owner_setup.md). Exécution quotidienne automatique :
+[`automation/daily_run_prompt.md`](automation/daily_run_prompt.md).
+
 ## Règles clés
 
 - **Définition du 33 %** : par défaut `markup` = gain / coût total (≈ 24,8 % du prix de vente). Pour une marge sur le prix de vente, mettre `target_mode: margin` dans `config/business.yaml`.
-- **Prix listé** = prix minimal du **scénario pessimiste** (coût produit +10 %, CAC +25 %, retours ×2), arrondi à `.99` : la cible reste atteinte même dans ce scénario, et le gain nominal est plus élevé.
+- **Plancher** = prix minimal du **scénario pessimiste** (coût produit +10 %, CAC +25 %, retours ×2) : la cible de 33 % tient même dans ce scénario.
+- **Prix de vente** = 95 % de la médiane du marché si le plancher le permet (jamais sous le plancher, jamais au-dessus de 110 % du marché) : juste pour le client, sans brader.
+- **Toutes les dépenses** sont comptées : produit, transport, douane, TPS à l'import et taxes sur la pub (si non inscrit), frais de change, emballage, pub, retours, rétrofacturations, colis perdus, service client, rabais, paiement, frais fixes mensuels.
 - **Aucune donnée inventée** : une donnée manquante rejette le produit ; les paramètres de `config/` marqués `ASSUMPTION` doivent être remplacés par des valeurs réelles.
 - Les prix sont **hors taxes de vente** (TPS/TVQ…).
 - Rien n'est publié, acheté ni envoyé automatiquement.

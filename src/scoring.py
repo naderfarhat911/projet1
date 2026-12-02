@@ -7,9 +7,10 @@ def _clip(x: float) -> float:
 
 
 def score(row, weights: dict, max_ship_days: float, market_ceiling: float) -> float:
-    # Marge de manoeuvre : écart entre le prix listé et le plafond du marché,
-    # saturé à 25 %.
-    headroom = (market_ceiling - row["price_listed"]) / market_ceiling
+    # Robustesse : écart entre le plancher de rentabilité (33 % pessimiste) et
+    # le plafond du marché, saturé à 25 %. Plus l'écart est grand, plus le
+    # produit résiste à une hausse des coûts ou une baisse des prix du marché.
+    headroom = (market_ceiling - row["price_floor"]) / market_ceiling
     parts = {
         "margin": _clip(headroom / 0.25),
         "demand": _clip(row["demand_score"]),

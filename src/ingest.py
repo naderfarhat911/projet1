@@ -18,6 +18,7 @@ OPTIONAL_DEFAULTS = {
     "duties": 0.0, "market_median_price": float("nan"),
     "demand_score": float("nan"), "competition_score": float("nan"),
     "differentiation": float("nan"), "image_url": "",
+    "description_fr": "", "description_en": "",
     "fragile": False, "regulated": False, "brand_ip": False,
     "seasonal_risk": False,
 }

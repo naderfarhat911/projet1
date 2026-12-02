@@ -4,7 +4,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ("business", "platform", "filters", "costs")
+NAMES = ("business", "platform", "filters", "costs", "autonomy")
 
 
 def load_config(config_dir=None) -> dict:

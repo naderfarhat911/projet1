@@ -6,7 +6,7 @@ import html
 
 import pandas as pd
 
-from .report import description_en, description_fr
+from .report import text_en, text_fr
 
 COLUMNS = [
     "Handle", "Title", "Body (HTML)", "Vendor", "Type", "Tags", "Published",
@@ -21,8 +21,8 @@ def to_shopify(short: pd.DataFrame, vendor: str = "") -> pd.DataFrame:
     rows = []
     for _, r in short.iterrows():
         body = (
-            f"<p>{html.escape(description_fr(r['title']))}</p>"
-            f"<p lang=\"en\">{html.escape(description_en(r['title']))}</p>"
+            f"<p>{html.escape(text_fr(r))}</p>"
+            f"<p lang=\"en\">{html.escape(text_en(r))}</p>"
         )
         rows.append({
             "Handle": r["handle"],
