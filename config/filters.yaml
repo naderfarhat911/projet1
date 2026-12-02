@@ -1,0 +1,20 @@
+# Filtres éliminatoires (SPEC §5.3) et pondérations du score (SPEC §5.4)
+rank_min: 11
+rank_max: 20
+min_supplier_rating: 4.6
+min_orders: 1000
+min_supplier_age_years: 2
+max_ship_days: 12
+max_weight_g: 1000
+exclude_fragile: true
+exclude_regulated: true        # santé, cosmétiques, jouets/bébé, électronique non certifiée…
+exclude_brand_ip: true
+exclude_seasonal_risk: true
+max_shortlist: 10
+weights:
+  margin: 30        # marge de manoeuvre du prix listé sous le plafond du marché
+  demand: 20
+  competition: 15   # (1 - concurrence)
+  supplier: 15
+  delay: 10
+  differentiation: 10
